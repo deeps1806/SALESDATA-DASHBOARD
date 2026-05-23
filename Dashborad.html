@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Sales Dashboard</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    body { background: #f5f5f5; padding: 24px; color: #111; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 20px 0; }
+    .kpi { background: #fff; border-radius: 10px; padding: 16px; border: 1px solid #e5e5e5; }
+    .kpi .label { font-size: 12px; color: #666; margin-bottom: 6px; }
+    .kpi .value { font-size: 22px; font-weight: 600; }
+    .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+    .card { background: #fff; border-radius: 12px; border: 1px solid #e5e5e5; padding: 18px; }
+    .card h3 { font-size: 13px; color: #555; margin-bottom: 14px; }
+    .filters { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; align-items: center; }
+    .filters select { padding: 6px 10px; border-radius: 8px; border: 1px solid #ddd; font-size: 13px; }
+    label.upload-btn { padding: 7px 14px; border-radius: 8px; border: 1px solid #ddd;
+      cursor: pointer; font-size: 13px; background: #fff; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { text-align: left; padding: 8px; border-bottom: 1px solid #eee; color: #666; font-size: 12px; }
+    td { padding: 8px; border-bottom: 1px solid #f0f0f0; }
+    h1 { font-size: 20px; font-weight: 600; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+  </style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>📊 Sales & Revenue Dashboard</h1>
+  <div style="display:flex;gap:10px;align-items:center;">
+    <span id="upload-status" style="font-size:13px;color:#666;">Using sample data</span>
+    <label class="upload-btn">📥 Import CSV/Excel
+      <input type="file" accept=".csv,.xlsx,.xls" id="fileInput" style="display:none">
+    </label>
+  </div>
+</div>
+
+<div class="filters">
+  <label>Period</label>
+  <select id="fPeriod">
+    <option value="all">All Time</option>
+    <option value="q1">Q1 (Jan–Mar)</option>
+    <option value="q2">Q2 (Apr–Jun)</option>
+    <option value="q3">Q3 (Jul–Sep)</option>
+    <option value="q4">Q4 (Oct–Dec)</option>
+  </select>
+  <label>Category</label>
+  <select id="fCategory"><option value="all">All Categories</option></select>
+  <label>Region</label>
+  <select id="fRegion"><option value="all">All Regions</option></select>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi"><div class="label">💰 Total Revenue</div><div class="value" id="kpi-revenue">—</div></div>
+  <div class="kpi"><div class="label">📦 Total Orders</div><div class="value" id="kpi-orders">—</div></div>
+  <div class="kpi"><div class="label">📈 Avg Order Value</div><div class="value" id="kpi-aov">—</div></div>
+  <div class="kpi"><div class="label">👥 Customers</div><div class="value" id="kpi-customers">—</div></div>
+  <div class="kpi"><div class="label">🏆 Best Month</div><div class="value" id="kpi-bestmonth" style="font-size:17px">—</div></div>
+</div>
+
+<div class="charts-row">
+  <div class="card">
+    <h3>Monthly Revenue Trend</h3>
+    <div style="position:relative;height:220px"><canvas id="trendChart"></canvas></div>
+  </div>
+  <div class="card">
+    <h3>Revenue by Category</h3>
+    <div style="position:relative;height:220px"><canvas id="catChart"></canvas></div>
+  </div>
+</div>
+
+<div class="charts-row">
+  <div class="card">
+    <h3>Top 5 Products</h3>
+    <div style="position:relative;height:240px"><canvas id="prodChart"></canvas></div>
+  </div>
+  <div class="card">
+    <h3>Revenue by Region</h3>
+    <div style="position:relative;height:240px"><canvas id="regChart"></canvas></div>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <h3>Recent Transactions</h3>
+  <table>
+    <thead><tr><th>Date</th><th>Product</th><th>Category</th><th>Region</th><th>Qty</th><th>Revenue</th></tr></thead>
+    <tbody id="txBody"></tbody>
+  </table>
+</div>
+
+<script>
+// ── SAMPLE DATA ──────────────────────────────────────────────
+const SAMPLE = [
+  {date:'2024-01-05',product:'Laptop Pro',category:'Electronics',region:'North',qty:3,revenue:4500},
+  {date:'2024-01-20',product:'Office Chair',category:'Furniture',region:'East',qty:5,revenue:2750},
+  {date:'2024-02-10',product:'Desk Lamp',category:'Furniture',region:'North',qty:15,revenue:900},
+  {date:'2024-02-18',product:'Smart Watch',category:'Wearables',region:'South',qty:8,revenue:3200},
+  {date:'2024-03-02',product:'Mechanical Keyboard',category:'Electronics',region:'East',qty:12,revenue:1800},
+  {date:'2024-04-01',product:'Laptop Pro',category:'Electronics',region:'South',qty:5,revenue:7500},
+  {date:'2024-04-17',product:'Standing Desk',category:'Furniture',region:'West',qty:3,revenue:2100},
+  {date:'2024-05-05',product:'Smart Watch',category:'Wearables',region:'North',qty:11,revenue:4400},
+  {date:'2024-06-04',product:'Laptop Pro',category:'Electronics',region:'West',qty:4,revenue:6000},
+  {date:'2024-07-25',product:'Laptop Pro',category:'Electronics',region:'North',qty:6,revenue:9000},
+  {date:'2024-08-02',product:'Smart Watch',category:'Wearables',region:'South',qty:13,revenue:5200},
+  {date:'2024-09-03',product:'Laptop Pro',category:'Electronics',region:'North',qty:7,revenue:10500},
+  {date:'2024-10-21',product:'Mechanical Keyboard',category:'Electronics',region:'South',qty:16,revenue:2400},
+  {date:'2024-11-04',product:'Laptop Pro',category:'Electronics',region:'East',qty:9,revenue:13500},
+  {date:'2024-11-15',product:'Smart Watch',category:'Wearables',region:'West',qty:15,revenue:6000},
+  {date:'2024-12-05',product:'Laptop Pro',category:'Electronics',region:'South',qty:11,revenue:16500},
+  {date:'2024-12-28',product:'Smart Watch',category:'Wearables',region:'West',qty:18,revenue:7200},
+];
+
+// ── CONFIG ────────────────────────────────────────────────────
+const COLORS = ['#378ADD','#1D9E75','#D85A30','#BA7517','#7F77DD','#D4537E'];
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+let allData = [...SAMPLE];
+let charts = {};
+
+// ── UTILITIES ─────────────────────────────────────────────────
+const fmt = n => '$' + Math.round(n).toLocaleString('en-US');
+const qOf = d => { const m = new Date(d).getMonth(); return m<3?'q1':m<6?'q2':m<9?'q3':'q4'; };
+
+function getFiltered() {
+  const p = document.getElementById('fPeriod').value;
+  const c = document.getElementById('fCategory').value;
+  const r = document.getElementById('fRegion').value;
+  return allData.filter(row => {
+    if (p !== 'all' && qOf(row.date) !== p) return false;
+    if (c !== 'all' && row.category !== c) return false;
+    if (r !== 'all' && row.region !== r) return false;
+    return true;
+  });
+}
+
+// ── FILTER POPULATION ─────────────────────────────────────────
+function populateFilters(data) {
+  ['fCategory', 'fRegion'].forEach(id => {
+    const sel = document.getElementById(id);
+    while (sel.options.length > 1) sel.remove(1);
+  });
+  [...new Set(data.map(r => r.category))].sort().forEach(c => {
+    document.getElementById('fCategory').add(new Option(c, c));
+  });
+  [...new Set(data.map(r => r.region))].sort().forEach(r => {
+    document.getElementById('fRegion').add(new Option(r, r));
+  });
+}
+
+// ── PARSE IMPORTED DATA ───────────────────────────────────────
+function parseRows(raw) {
+  return raw.map(r => ({
+    date:     r.date || r.Date || r.DATE || '2024-01-01',
+    product:  r.product || r.Product || 'Unknown',
+    category: r.category || r.Category || 'Other',
+    region:   r.region || r.Region || 'Unknown',
+    qty:      parseInt(r.qty || r.Qty || r.quantity || 1),
+    revenue:  parseFloat(r.revenue || r.Revenue || r.amount || 0)
+  })).filter(r => r.revenue > 0);
+}
+
+// ── MAIN UPDATE ───────────────────────────────────────────────
+function updateDashboard() {
+  const data = getFiltered();
+  if (!data.length) return;
+
+  // KPIs
+  const totalRev = data.reduce((s, r) => s + r.revenue, 0);
+  const aov = Math.round(totalRev / data.length);
+  const customers = new Set(data.map(r => r.product + r.region)).size;
+
+  const byMonth = {};
+  data.forEach(r => { const m = new Date(r.date).getMonth(); byMonth[m] = (byMonth[m]||0) + r.revenue; });
+  const bestM = Object.entries(byMonth).sort((a,b) => b[1]-a[1])[0];
+
+  document.getElementById('kpi-revenue').textContent = fmt(totalRev);
+  document.getElementById('kpi-orders').textContent = data.length.toLocaleString();
+  document.getElementById('kpi-aov').textContent = fmt(aov);
+  document.getElementById('kpi-customers').textContent = customers;
+  if (bestM) document.getElementById('kpi-bestmonth').textContent = MONTHS[bestM[0]] + ' ' + fmt(bestM[1]);
+
+  // Charts
+  drawTrend(data);
+  drawCat(data);
+  drawProd(data);
+  drawReg(data);
+  drawTable(data);
+}
+
+function makeChart(id, config) {
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id), config);
+}
+
+function drawTrend(data) {
+  const rev = Array(12).fill(0), ord = Array(12).fill(0);
+  data.forEach(r => { const m = new Date(r.date).getMonth(); rev[m] += r.revenue; ord[m]++; });
+  const active = MONTHS.map((l, i) => ({ l, r: rev[i], o: ord[i] })).filter(x => x.r > 0);
+  makeChart('trendChart', {
+    data: { labels: active.map(x => x.l), datasets: [
+      { type: 'line', label: 'Revenue', data: active.map(x => x.r), borderColor: '#378ADD',
+        backgroundColor: 'rgba(55,138,221,0.1)', tension: 0.4, fill: true, yAxisID: 'y', pointRadius: 4 },
+      { type: 'bar', label: 'Orders', data: active.map(x => x.o), backgroundColor: 'rgba(29,158,117,0.6)',
+        yAxisID: 'y2', borderRadius: 3 }
+    ]},
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'top', labels: { font: { size: 12 } } } },
+      scales: {
+        y: { position: 'left', ticks: { callback: v => '$' + Math.round(v/1000) + 'k' } },
+        y2: { position: 'right', grid: { display: false } }
+      }
+    }
+  });
+}
+
+function drawCat(data) {
+  const bycat = {};
+  data.forEach(r => { bycat[r.category] = (bycat[r.category]||0) + r.revenue; });
+  const entries = Object.entries(bycat).sort((a,b) => b[1]-a[1]);
+  makeChart('catChart', {
+    type: 'doughnut',
+    data: { labels: entries.map(e => e[0]), datasets: [{ data: entries.map(e => e[1]),
+        backgroundColor: COLORS.slice(0, entries.length), borderWidth: 3, borderColor: '#fff' }] },
+    options: { responsive: true, maintainAspectRatio: false, cutout: '60%',
+      plugins: { legend: { position: 'bottom', labels: { font: { size: 12 } } },
+        tooltip: { callbacks: { label: c => ' ' + fmt(c.raw) } } } }
+  });
+}
+
+function drawProd(data) {
+  const byprod = {};
+  data.forEach(r => { byprod[r.product] = (byprod[r.product]||0) + r.revenue; });
+  const top = Object.entries(byprod).sort((a,b) => b[1]-a[1]).slice(0, 5);
+  makeChart('prodChart', {
+    type: 'bar',
+    data: { labels: top.map(e => e[0]), datasets: [{ data: top.map(e => e[1]),
+        backgroundColor: COLORS.slice(0, 5), borderRadius: 4, borderSkipped: false }] },
+    options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ' ' + fmt(c.raw) } } },
+      scales: { x: { ticks: { callback: v => '$' + Math.round(v/1000) + 'k' } } } }
+  });
+}
+
+function drawReg(data) {
+  const byreg = {};
+  data.forEach(r => { byreg[r.region] = (byreg[r.region]||0) + r.revenue; });
+  const entries = Object.entries(byreg).sort((a,b) => b[1]-a[1]);
+  makeChart('regChart', {
+    type: 'bar',
+    data: { labels: entries.map(e => e[0]), datasets: [{ data: entries.map(e => e[1]),
+        backgroundColor: entries.map((_, i) => COLORS[i % COLORS.length]), borderRadius: 5, borderSkipped: false }] },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ' ' + fmt(c.raw) } } },
+      scales: { y: { ticks: { callback: v => '$' + Math.round(v/1000) + 'k' } } } }
+  });
+}
+
+function drawTable(data) {
+  const rows = [...data].sort((a,b) => new Date(b.date) - new Date(a.date)).slice(0, 10);
+  document.getElementById('txBody').innerHTML = rows.map(r =>
+    `<tr><td>${r.date}</td><td>${r.product}</td><td>${r.category}</td><td>${r.region}</td><td>${r.qty}</td><td>${fmt(r.revenue)}</td></tr>`
+  ).join('');
+}
+
+// ── FILE IMPORT ───────────────────────────────────────────────
+document.getElementById('fileInput').addEventListener('change', function(e) {
+  const file = e.target.files[0]; if (!file) return;
+  const ext = file.name.split('.').pop().toLowerCase();
+  if (ext === 'csv') {
+    Papa.parse(file, { header: true, skipEmptyLines: true, complete: res => {
+      allData = parseRows(res.data);
+      document.getElementById('upload-status').textContent = file.name + ' (' + allData.length + ' rows)';
+      populateFilters(allData); updateDashboard();
+    }});
+  } else {
+    const reader = new FileReader();
+    reader.onload = ev => {
+      const wb = XLSX.read(ev.target.result, { type: 'binary' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      allData = parseRows(XLSX.utils.sheet_to_json(ws));
+      document.getElementById('upload-status').textContent = file.name + ' (' + allData.length + ' rows)';
+      populateFilters(allData); updateDashboard();
+    };
+    reader.readAsBinaryString(file);
+  }
+});
+
+// ── FILTER LISTENERS ──────────────────────────────────────────
+['fPeriod', 'fCategory', 'fRegion'].forEach(id => {
+  document.getElementById(id).addEventListener('change', updateDashboard);
+});
+
+// ── INIT ──────────────────────────────────────────────────────
+populateFilters(allData);
+updateDashboard();
+</script>
+</body>
+</html>
